@@ -7,12 +7,13 @@
     <link rel="stylesheet" href="call_landing.css">
 </head>
 <body>
-  <center><h1>Welcome to BillionCall! Ya gotta enter the password first...</h1>
+  <center><h1>Welcome to BillionCall!</h1>
+  <p>Enter the site access password to continue. You will sign in with your BillionCall account on the next page.</p>
   <p>P.S. please do not abuse BillionCall, it's run by a single <a href="https://pianoman0.com">developer</a> :D</p></center>
     <form id="password-form">
-        <label for="password">Enter Password:</label>
-        <input type="password" id="password" name="password">
-        <button id="submit-btn">Submit</button>
+        <label for="password">Site access password:</label>
+        <input type="password" id="password" name="password" autocomplete="current-password" required>
+        <button type="submit" id="submit-btn">Continue</button>
     </form>
 
     <script src="index.js"></script>

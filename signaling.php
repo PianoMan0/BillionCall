@@ -7,6 +7,7 @@ header('Access-Control-Allow-Headers: Content-Type');
 
 // --- Helper: Sanitize input ---
 function clean($str) {
+    if (!is_string($str)) return '';
     return preg_replace('/[^a-zA-Z0-9_\-]/', '', $str);
 }
 $room = clean($_POST['room'] ?? '');
@@ -19,7 +20,7 @@ $admin_token = $_POST['admin_token'] ?? '';
 $action = clean($_POST['action'] ?? '');
 
 // --- Validate room/user ---
-if (!$room || !$user && !in_array($type, ['admin_login','get_users','get_signals','chat_get'])) {
+if (!$room || (!$user && !in_array($type, ['admin_login','get_users','get_signals','chat_get'], true))) {
     http_response_code(400);
     echo json_encode(['error' => 'Missing or invalid room/user']);
     exit;
@@ -32,7 +33,7 @@ if (strpos($room, '..') !== false || strpos($user, '..') !== false) {
     exit;
 }
 
-$dir = "rooms";
+$dir = __DIR__ . "/rooms";
 if (!is_dir($dir)) mkdir($dir, 0700, true);
 
 $users_file = "$dir/$room-users.json";
@@ -47,7 +48,8 @@ function get_users($users_file) {
     if (!file_exists($users_file)) return [];
     $fp = fopen($users_file, 'r');
     if (flock($fp, LOCK_SH)) {
-        $users = json_decode(fread($fp, filesize($users_file)), true);
+        $size = filesize($users_file);
+        $users = json_decode($size > 0 ? fread($fp, $size) : '', true);
         flock($fp, LOCK_UN);
     } else {
         $users = [];
@@ -59,7 +61,10 @@ function get_users($users_file) {
 function save_users($users_file, $users) {
     $fp = fopen($users_file, 'w');
     if (flock($fp, LOCK_EX)) {
+        ftruncate($fp, 0);
+        rewind($fp);
         fwrite($fp, json_encode($users));
+        fflush($fp);
         flock($fp, LOCK_UN);
     }
     fclose($fp);
@@ -164,17 +169,36 @@ if ($type === 'signal') {
     exit;
 }
 if ($type === 'get_signals') {
-    $lines = file_exists($signals_file) ? explode("\n", trim(file_get_contents($signals_file))) : [];
-    $out = [];
-    foreach ($lines as $i => $line) {
-        if (!$line) continue;
-        list($from, $to, $rest) = explode("|", $line, 3);
-        if ($to === $user || $to === "all") {
-            $out[] = [$from, $rest];
-            unset($lines[$i]);
-        }
+    $fp = fopen($signals_file, 'c+');
+    if (!$fp) {
+        echo json_encode([]);
+        exit;
     }
-    file_put_contents($signals_file, implode("\n", $lines), LOCK_EX);
+
+    $out = [];
+    if (flock($fp, LOCK_EX)) {
+        rewind($fp);
+        $contents = stream_get_contents($fp);
+        $lines = $contents !== '' ? explode("\n", trim($contents)) : [];
+        $remaining = [];
+
+        foreach ($lines as $line) {
+            if (!$line) continue;
+            list($from, $to, $rest) = explode("|", $line, 3);
+            if ($to === $user || $to === "all") {
+                $out[] = [$from, $rest];
+            } else {
+                $remaining[] = $line;
+            }
+        }
+
+        ftruncate($fp, 0);
+        rewind($fp);
+        if ($remaining) fwrite($fp, implode("\n", $remaining) . "\n");
+        fflush($fp);
+        flock($fp, LOCK_UN);
+    }
+    fclose($fp);
     echo json_encode($out);
     exit;
 }

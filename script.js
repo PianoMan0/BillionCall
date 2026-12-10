@@ -27,6 +27,20 @@ const closeAnalytics = document.getElementById('closeAnalytics');
 let candidateQueue = {};
 let peerMissingCounts = {};
 const PEER_MISSING_THRESHOLD = 5;
+let typingUsers = {};
+let typingStopTimer = null;
+let muteStatusByUser = {};
+const typingIndicator = document.getElementById('typing-indicator');
+const participantStatusList = document.getElementById('participantStatusList');
+const raiseHandBtn = document.getElementById('raiseHandBtn');
+const createPollBtn = document.getElementById('createPollBtn');
+const pollPanel = document.getElementById('pollPanel');
+const pollQuestion = document.getElementById('pollQuestion');
+const pollOptions = document.getElementById('pollOptions');
+let handRaised = false;
+let raisedHandsByUser = {};
+let activePoll = null;
+let myPollVote = null;
 
 // --- Admin UI ---
 const adminLoginDiv = document.getElementById('adminLoginDiv');
@@ -83,34 +97,51 @@ async function pollSignalsLoop() {
   }
 }
 
-joinBtn.onclick = async function() {
-  if (!roomInput.value) {
+if (joinBtn) joinBtn.onclick = async function() {
+  if (!roomInput.value.trim()) {
     alert('Enter a room name');
     return;
   }
-  room = roomInput.value;
-  userId = genId();
+  room = roomInput.value.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!room) {
+    alert('Room name must contain letters, numbers, _ or -');
+    return;
+  }
+  roomInput.value = room;
+  userId = window.currentUser || genId();
   callStartTime = Date.now();
   await joinRoom();
 };
 
 async function joinRoom() {
-  localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+  joinBtn.disabled = true;
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+  } catch (err) {
+    joinBtn.disabled = false;
+    alert("Could not access camera or microphone: " + err.message);
+    return;
+  }
   localVideo.srcObject = localStream;
   audioMuted = false;
   videoOff = false;
   updateMuteButton();
   updateVideoButton();
   users = await joinAndGetUsers();
+  muteStatusByUser[userId] = false;
+  sendSignal('all', JSON.stringify({ type: 'mute_status', muted: false }));
+  renderParticipantStatus();
   startHeartbeat();
   pollUsersLoop();
   pollSignalsLoop();
   setInterval(pollChat, 1000);
+  setInterval(renderTypingIndicator, 1000);
   users.forEach(peerId => {
     if (peerId !== userId && !peers[peerId]) {
       createPeer(peerId);
     }
   });
+  joinBtn.disabled = false;
 }
 
 async function joinAndGetUsers() {
@@ -119,7 +150,8 @@ async function joinAndGetUsers() {
     headers: {'Content-Type': 'application/x-www-form-urlencoded'},
     body: `room=${encodeURIComponent(room)}&user=${encodeURIComponent(userId)}&type=join`
   });
-  return await res.json();
+  const data = await res.json();
+  return Array.isArray(data) ? data : [];
 }
 
 async function pollUsers() {
@@ -128,7 +160,8 @@ async function pollUsers() {
     headers: {'Content-Type': 'application/x-www-form-urlencoded'},
     body: `room=${encodeURIComponent(room)}&type=get_users`
   });
-  const currentUsers = await res.json();
+  const data = await res.json();
+  const currentUsers = Array.isArray(data) ? data : [];
 
   // If I disappeared, try to rejoin!
   if (!currentUsers.includes(userId)) {
@@ -147,6 +180,8 @@ async function pollUsers() {
         delete peers[peerId];
         delete candidateQueue[peerId];
         delete peerMissingCounts[peerId];
+        delete muteStatusByUser[peerId];
+        delete typingUsers[peerId];
       }
     } else {
       peerMissingCounts[peerId] = 0;
@@ -159,7 +194,12 @@ async function pollUsers() {
       createPeer(peerId);
     }
   });
+  const joinedUser = currentUsers.some(peerId => !users.includes(peerId));
   users = currentUsers;
+  if (joinedUser && room && userId) {
+    sendSignal('all', JSON.stringify({ type: 'mute_status', muted: Boolean(audioMuted) }));
+  }
+  renderParticipantStatus();
 
   if (isAdmin) renderAdminUserList();
 }
@@ -240,7 +280,12 @@ async function pollSignals() {
     msgs = [];
   }
   for (const [from, msgStr] of msgs) {
-    const msg = JSON.parse(msgStr);
+    let msg;
+    try {
+      msg = JSON.parse(msgStr);
+    } catch {
+      continue;
+    }
     if (!peers[from]) createPeer(from);
     const pc = peers[from];
     if (!candidateQueue[from]) candidateQueue[from] = [];
@@ -270,12 +315,41 @@ async function pollSignals() {
       if (localStream) {
         localStream.getAudioTracks().forEach(track => track.enabled = false);
         audioMuted = true;
+        muteStatusByUser[userId] = true;
         updateMuteButton();
+        sendSignal('all', JSON.stringify({ type: 'mute_status', muted: true }));
+        renderParticipantStatus();
       }
       alert("You have been muted by the admin.");
     } else if (msg.type === 'admin_end_meeting') {
       alert("The meeting has been ended by the admin.");
       location.reload();
+    } else if (msg.type === 'typing') {
+      if (msg.typing) {
+        typingUsers[from] = Date.now();
+      } else {
+        delete typingUsers[from];
+      }
+      renderTypingIndicator();
+    } else if (msg.type === 'mute_status') {
+      muteStatusByUser[from] = Boolean(msg.muted);
+      renderParticipantStatus();
+    } else if (msg.type === 'hand_raise') {
+      raisedHandsByUser[from] = Boolean(msg.raised);
+      renderParticipantStatus();
+    } else if (msg.type === 'poll_start') {
+      activePoll = {
+        id: msg.id,
+        question: msg.question,
+        options: msg.options,
+        votes: {}
+      };
+      myPollVote = null;
+      renderPoll();
+    } else if (msg.type === 'poll_vote') {
+      if (!activePoll || activePoll.id !== msg.id) return;
+      activePoll.votes[from] = msg.option;
+      renderPoll();
     }
   }
 }
@@ -317,7 +391,7 @@ function stopScreenShare() {
 
 // --- Admin logic ---
 
-adminLoginBtn.onclick = async function() {
+if (adminLoginBtn) adminLoginBtn.onclick = async function() {
   const pwd = adminPasswordInput.value;
   if (!pwd || !room) return alert("Enter password and join a room first.");
   // Authenticate as admin
@@ -374,7 +448,7 @@ async function adminMuteUser(peer) {
     body: `room=${encodeURIComponent(room)}&type=admin_action&admin_token=${encodeURIComponent(adminToken)}&action=mute&target=${encodeURIComponent(peer)}`
   });
 }
-endMeetingBtn.onclick = async function() {
+if (endMeetingBtn) endMeetingBtn.onclick = async function() {
   if (!isAdmin) return;
   await fetch('signaling.php', {
     method: 'POST',
@@ -421,7 +495,56 @@ if (chatForm) {
     if (msg.length === 0) return;
     sendChat(msg);
     chatInput.value = '';
+    sendTypingStatus(false);
   };
+}
+
+if (chatInput) {
+  chatInput.addEventListener('input', function() {
+    sendTypingStatus(this.value.trim().length > 0);
+  });
+  chatInput.addEventListener('blur', function() {
+    sendTypingStatus(false);
+  });
+}
+
+function sendTypingStatus(typing) {
+  if (!room || !userId) return;
+  clearTimeout(typingStopTimer);
+  sendSignal('all', JSON.stringify({ type: 'typing', typing }));
+  if (typing) {
+    typingStopTimer = setTimeout(() => sendTypingStatus(false), 1500);
+  }
+}
+
+function renderTypingIndicator() {
+  if (!typingIndicator) return;
+  const now = Date.now();
+  Object.keys(typingUsers).forEach(user => {
+    if (now - typingUsers[user] > 3000) delete typingUsers[user];
+  });
+  const names = Object.keys(typingUsers);
+  if (!names.length) {
+    typingIndicator.textContent = '';
+  } else if (names.length === 1) {
+    typingIndicator.textContent = `${names[0]} is typing...`;
+  } else {
+    typingIndicator.textContent = `${names.length} people are typing...`;
+  }
+}
+
+function renderParticipantStatus() {
+  if (!participantStatusList) return;
+  participantStatusList.innerHTML = '';
+  users.forEach(user => {
+    const status = document.createElement('span');
+    status.className = 'participant-status';
+    const label = user === userId ? 'You' : user;
+    const muted = muteStatusByUser[user] === true;
+    const hand = raisedHandsByUser[user] ? ' | Hand raised' : '';
+    status.textContent = `${label}: ${muted ? 'Muted' : 'Live'}${hand}`;
+    participantStatusList.appendChild(status);
+  });
 }
 
 function sendChat(msg) {
@@ -457,24 +580,111 @@ async function pollChat() {
   }
 }
 
-document.getElementById('imageInput').addEventListener('change', function() {
-  const file = this.files[0];
-  const reader = new FileReader();
-  reader.onload = function(event) {
-    // Send image data to server!
-    sendImageToServer(file, event.target.result);
-  };
-  reader.readAsDataURL(file);
-});
+const fileInput = document.getElementById('fileInput');
+if (fileInput) {
+  fileInput.addEventListener('change', function() {
+    const file = this.files[0];
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      alert('Please choose a file smaller than 2 MB.');
+      this.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = function(event) {
+      sendChat(JSON.stringify({
+        type: 'file',
+        name: file.name,
+        size: file.size,
+        mimeType: file.type || 'application/octet-stream',
+        dataUrl: event.target.result
+      }));
+      fileInput.value = '';
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 function addChatMessage(user, message, ts) {
   const div = document.createElement('div');
-  if (user === userId) {
-    div.innerHTML = `<b>You:</b> ${escapeHtml(message)}`;
+  let payload = null;
+  if (message.startsWith('{')) {
+    try { payload = JSON.parse(message); } catch (e) {}
+  }
+  if (payload && payload.type === 'file' && payload.name && payload.dataUrl) {
+    const sender = document.createElement('b');
+    sender.textContent = user === userId ? 'You: ' : `${user}: `;
+    const link = document.createElement('a');
+    link.href = payload.dataUrl;
+    link.download = payload.name;
+    link.textContent = `Download ${payload.name}`;
+    div.appendChild(sender);
+    div.appendChild(link);
   } else {
-    div.innerHTML = `<b>${user}:</b> ${escapeHtml(message)}`;
+    const sender = document.createElement('b');
+    sender.textContent = user === userId ? 'You: ' : `${user}: `;
+    div.appendChild(sender);
+    div.appendChild(document.createTextNode(payload ? message : message));
   }
   chatMessages.appendChild(div);
+}
+
+if (raiseHandBtn) {
+  raiseHandBtn.onclick = function() {
+    if (!room || !userId) return;
+    handRaised = !handRaised;
+    raisedHandsByUser[userId] = handRaised;
+    raiseHandBtn.textContent = handRaised ? 'Lower Hand' : 'Raise Hand';
+    sendSignal('all', JSON.stringify({ type: 'hand_raise', raised: handRaised }));
+    renderParticipantStatus();
+  };
+}
+
+if (createPollBtn) {
+  createPollBtn.onclick = function() {
+    if (!room || !userId) return;
+    const question = prompt('Poll question');
+    if (!question) return;
+    const optionsText = prompt('Answer options, separated by commas');
+    if (!optionsText) return;
+    const options = optionsText.split(',').map(option => option.trim()).filter(Boolean);
+    if (options.length < 2) {
+      alert('Enter at least two answer options.');
+      return;
+    }
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    activePoll = { id, question, options, votes: {} };
+    myPollVote = null;
+    sendSignal('all', JSON.stringify({ type: 'poll_start', id, question, options }));
+    renderPoll();
+  };
+}
+
+function renderPoll() {
+  if (!pollPanel || !pollQuestion || !pollOptions) return;
+  if (!activePoll) {
+    pollPanel.style.display = 'none';
+    pollOptions.innerHTML = '';
+    return;
+  }
+  pollPanel.style.display = '';
+  pollQuestion.textContent = activePoll.question;
+  pollOptions.innerHTML = '';
+  activePoll.options.forEach((option, index) => {
+    const count = Object.values(activePoll.votes).filter(vote => vote === index).length;
+    const button = document.createElement('button');
+    button.className = 'poll-option';
+    button.type = 'button';
+    const selected = myPollVote === index ? ' (Your vote)' : '';
+    button.textContent = `${option} - ${count} vote${count === 1 ? '' : 's'}${selected}`;
+    button.onclick = () => {
+      myPollVote = index;
+      activePoll.votes[userId] = index;
+      sendSignal('all', JSON.stringify({ type: 'poll_vote', id: activePoll.id, option: index }));
+      renderPoll();
+    };
+    pollOptions.appendChild(button);
+  });
 }
 
 
@@ -492,6 +702,9 @@ if (muteBtn) {
     audioMuted = !audioMuted;
     localStream.getAudioTracks().forEach(track => track.enabled = !audioMuted);
     updateMuteButton();
+    muteStatusByUser[userId] = audioMuted;
+    sendSignal('all', JSON.stringify({ type: 'mute_status', muted: audioMuted }));
+    renderParticipantStatus();
   };
 }
 if (videoBtn) {
@@ -604,7 +817,8 @@ function listenForCalls() {
 }
 
 // Handle answer/decline
-document.getElementById('answerBtn').onclick = async function() {
+const answerBtn = document.getElementById('answerBtn');
+if (answerBtn) answerBtn.onclick = async function() {
   hideIncomingCall();
   await fetch('signaling.php', {
     method: 'POST',
@@ -618,7 +832,8 @@ document.getElementById('answerBtn').onclick = async function() {
   });
 };
 
-document.getElementById('declineBtn').onclick = async function() {
+const declineBtn = document.getElementById('declineBtn');
+if (declineBtn) declineBtn.onclick = async function() {
   hideIncomingCall();
   await fetch('signaling.php', {
     method: 'POST',
@@ -631,66 +846,3 @@ document.getElementById('declineBtn').onclick = async function() {
     })
   });
 };
-
-// Account logic
-function showLogin() {
-  document.getElementById('loginDiv').style.display = '';
-  document.getElementById('signupDiv').style.display = 'none';
-  document.getElementById('userDiv').style.display = 'none';
-}
-function showSignup() {
-  document.getElementById('loginDiv').style.display = 'none';
-  document.getElementById('signupDiv').style.display = '';
-  document.getElementById('userDiv').style.display = 'none';
-  document.getElementById('showSignupBtn').onclick = showSignup;
-}
-function showUser(username) {
-  document.getElementById('loginDiv').style.display = 'none';
-  document.getElementById('signupDiv').style.display = 'none';
-  document.getElementById('userDiv').style.display = '';
-  document.getElementById('currentUser').textContent = 'Logged in as: ' + username;
-  document.getElementById('mainApp').style.display = '';
-}
-
-document.getElementById('showSignupBtn').onclick = showSignup;
-document.getElementById('showLoginBtn').onclick = showLogin;
-
-document.getElementById('signupBtn').onclick = async function() {
-  const username = document.getElementById('signupUsername').value;
-  const password = document.getElementById('signupPassword').value;
-  const res = await fetch('accounts.php', {
-    method: 'POST',
-    body: new URLSearchParams({action:'signup', username, password})
-  });
-  const data = await res.json();
-  if (data.success) {
-    showUser(username);
-    window.currentUser = username;
-  } else {
-    document.getElementById('signupError').textContent = data.error || 'Signup failed';
-  }
-};
-
-document.getElementById('loginBtn').onclick = async function() {
-  const username = document.getElementById('loginUsername').value;
-  const password = document.getElementById('loginPassword').value;
-  const res = await fetch('accounts.php', {
-    method: 'POST',
-    body: new URLSearchParams({action:'login', username, password})
-  });
-  const data = await res.json();
-  if (data.success) {
-    showUser(username);
-    window.currentUser = username;
-  } else {
-    document.getElementById('loginError').textContent = data.error || 'Login failed';
-  }
-};
-
-document.getElementById('logoutBtn').onclick = function() {
-  window.currentUser = null;
-  document.getElementById('mainApp').style.display = 'none';
-  showLogin();
-};
-
-showLogin();

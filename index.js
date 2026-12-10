@@ -1,7 +1,6 @@
 const passwordForm = document.getElementById('password-form');
-const submitBtn = document.getElementById('submit-btn');
 
-submitBtn.addEventListener('click', (e) => {
+passwordForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const passwordInput = document.getElementById('password').value.trim();
 

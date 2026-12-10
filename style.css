@@ -50,6 +50,60 @@ video {
   text-align: left;
 }
 
+#typing-indicator {
+  min-height: 18px;
+  padding: 0 10px 4px;
+  color: #666;
+  font-size: 13px;
+  text-align: left;
+}
+
+#participantStatusList {
+  margin: 10px 0;
+  text-align: left;
+}
+
+#meetingTools {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+#pollPanel {
+  max-width: 420px;
+  margin: 10px auto 18px;
+  padding: 12px;
+  border: 2px solid #333;
+  border-radius: 8px;
+  background: #fff;
+  text-align: left;
+}
+
+#pollQuestion {
+  margin-bottom: 8px;
+  font-weight: bold;
+  text-align: center;
+}
+
+.poll-option {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  margin: 4px 0;
+  padding: 7px 10px;
+}
+
+.participant-status {
+  display: inline-block;
+  margin: 3px 6px 3px 0;
+  padding: 4px 8px;
+  border: 1px solid #bbb;
+  border-radius: 12px;
+  background: #f7f7f7;
+  font-size: 13px;
+}
+
 .image {
   width: auto;
   height: auto;

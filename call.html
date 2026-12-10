@@ -7,26 +7,26 @@
   <meta name="keywords" content="video, chat, call, communication, billion">
   <meta name="author" content="PianoMan0">
   <title>BillionCall</title>
-  <link rel="stylesheet" href="call.css">
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <h2>BillionCall</h2>
   <div id="accountPanel">
-  <div id="loginDiv">
-    <center><p>Welcome to BillionCall! Before we get started, we need you to create an account. <b>Do not</b> make more than one account or you might be permanently banned.</p></center>
-    <input type="text" id="loginUsername" placeholder="Username">
-    <input type="password" id="loginPassword" placeholder="Password">
-    <button id="loginBtn">Login</button>
-    <button id="showSignupBtn">Sign Up</button>
-    <div id="loginError" style="color:red;"></div>
-  </div>
-  <div id="signupDiv">
-    <input type="text" id="signupUsername" placeholder="Username">
-    <input type="password" id="signupPassword" placeholder="Password">
-    <button id="signupBtn">Sign Up</button>
-    <button id="showLoginBtn">Back to Login</button>
-    <div id="signupError" style="color:red;"></div>
-  </div>
+  <form id="loginDiv" novalidate>
+    <center><p>Site access verified. Sign in here with your BillionCall account username and password, or select Sign Up to create one. The site access password is not your account password.</p></center>
+    <input type="text" id="loginUsername" placeholder="Username" autocomplete="username" required>
+    <input type="password" id="loginPassword" placeholder="Password" autocomplete="current-password" required>
+    <button type="submit" id="loginBtn">Login</button>
+    <button type="button" id="showSignupBtn">Sign Up</button>
+    <div id="loginError" role="alert" style="color:red;"></div>
+  </form>
+  <form id="signupDiv" novalidate>
+    <input type="text" id="signupUsername" placeholder="Username" autocomplete="username" minlength="3" maxlength="32" required>
+    <input type="password" id="signupPassword" placeholder="Password" autocomplete="new-password" minlength="6" required>
+    <button type="submit" id="signupBtn">Sign Up</button>
+    <button type="button" id="showLoginBtn">Back to Login</button>
+    <div id="signupError" role="alert" style="color:red;"></div>
+  </form>
   <div id="userDiv" style="display:none;">
     <span id="currentUser"></span>
     <button id="logoutBtn">Logout</button>
@@ -43,12 +43,21 @@
     </div>
     <div id="chat">
       <div id="chat-messages"></div>
+      <div id="typing-indicator" aria-live="polite"></div>
       <form id="chat-form">
         <input id="chat-input" autocomplete="off" placeholder="Type a message..." />
-        <input type="file" id="imageInput" accept="image/*">
+        <input type="file" id="fileInput">
         <button type="submit">Send</button>
       </form>
     </div>
+  </div>
+  <div id="meetingTools">
+    <button id="raiseHandBtn">Raise Hand</button>
+    <button id="createPollBtn">Create Poll</button>
+  </div>
+  <div id="pollPanel" style="display:none;">
+    <div id="pollQuestion"></div>
+    <div id="pollOptions"></div>
   </div>
   <div id="adminLoginDiv">
   <input type="password" id="adminPasswordInput" placeholder="Admin password">
@@ -61,6 +70,7 @@
   <button id="endMeetingBtn" style="background:red;color:white;">End Meeting</button>
   </div>
   <button id="screenShareBtn">Share Screen</button>
+  <div id="participantStatusList" aria-live="polite"></div>
   <input id="roomInput" placeholder="Room name" />
   <button id="joinBtn">Join Room</button>
 
@@ -76,6 +86,7 @@
 <a href="https://github.com/pianoman0" target="_blank" class="coded-by-pianoman0">
 Coded By PianoMan0
 </a>
-  <script src="script.js"></script>
+  <script src="auth.js?v=login-isolation-1"></script>
+  <script src="script.js?v=login-null-guard-2"></script>
 </body>
 </html>
